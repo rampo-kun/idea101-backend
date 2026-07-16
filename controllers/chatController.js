@@ -53,4 +53,73 @@ const sendMessage = async (req, res) => {
   }
 };
 
-module.exports = { searchUsers, getMessages, sendMessage };
+// @desc    Get all recent conversations for the logged-in user
+// @route   GET /api/chat/conversations
+const getConversations = async (req, res) => {
+  try {
+    const messages = await Message.find({
+      $or: [{ sender: req.user._id }, { receiver: req.user._id }],
+    })
+      .sort({ createdAt: -1 })
+      .populate("sender receiver", "name role avatar"); // Ensure we get the names
+
+    const chatMap = new Map();
+    let totalUnread = 0;
+
+    messages.forEach((msg) => {
+      // Determine who the *other* person is in this message
+      const isSender = msg.sender._id.toString() === req.user._id.toString();
+      const otherUser = isSender ? msg.receiver : msg.sender;
+      const otherUserId = otherUser._id.toString();
+
+      if (!chatMap.has(otherUserId)) {
+        chatMap.set(otherUserId, {
+          user: {
+            _id: otherUserId,
+            name: otherUser.name,
+            role: otherUser.role,
+          },
+          lastMessage: msg.text,
+          updatedAt: msg.createdAt,
+          unreadCount: 0,
+        });
+      }
+
+      // If you are the receiver and it's unread, increment
+      if (!isSender && !msg.read) {
+        chatMap.get(otherUserId).unreadCount += 1;
+        totalUnread += 1;
+      }
+    });
+
+    res.json({
+      conversations: Array.from(chatMap.values()),
+      totalUnread,
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+// @desc    Mark messages from a specific user as read
+// @route   PUT /api/chat/:targetUserId/read
+const markAsRead = async (req, res) => {
+  try {
+    await Message.updateMany(
+      { sender: req.params.targetUserId, receiver: req.user._id, read: false },
+      { $set: { read: true } },
+    );
+    res.json({ message: "Messages marked as read" });
+  } catch (error) {
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+// Make sure to export the new functions
+module.exports = {
+  searchUsers,
+  getMessages,
+  sendMessage,
+  getConversations,
+  markAsRead,
+};
